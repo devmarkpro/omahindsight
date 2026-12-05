@@ -4,7 +4,7 @@ This page is for anyone reviewing the plugin or changing it. It covers the parts
 
 ## The parts
 
-The plugin is one bar widget that runs inside `omarchy-shell`. It starts no second Quickshell process and no helper programs. It reaches the bar only through the shell's `PluginBarApi` facade and `qs.Ui` components.
+The plugin is one bar widget that runs inside `omarchy-shell`. It starts no second Quickshell process. It reaches the bar only through the shell's `PluginBarApi` facade and `qs.Ui` components.
 
 ```text
 manifest.json    Plugin manifest: the bar widget and its settings schema
@@ -59,8 +59,8 @@ The two history endpoints return daily numbers, so they are fetched at most once
 
 Everything the server returns is treated as untrusted:
 
-- Every request has a time limit: 5 seconds for a status poll, 10 for an insights pass. A response over 2 MB is dropped: on its `Content-Length`, or as soon as the body passes 2 MB while it downloads.
-- A response that came back from another origin (scheme, host, or port) after a redirect is refused, and the widget sends nothing more to that server until the URL or key changes. Qt's `XMLHttpRequest` follows redirects by itself, headers included, and gives a script no way to stop it, so a request that was redirected has already carried the key to the new address. Usually that is the first request, `/health`, which the rest wait for. To fix it, set `apiUrl` to the address that answers.
+- Every request has a time limit: 5 seconds for a status poll, 10 for an insights pass. A response over 2 MB is cut off by `curl --max-filesize` as it downloads, and checked again before parsing.
+- Requests run through `curl` without `-L`, so redirects are never followed automatically. A redirect to another origin (scheme, host, or port) is refused before any follow-up request is sent, so the API key never leaves the configured origin, and the widget stops talking to that server until the URL or key changes. Same-origin redirects are followed up to 3 hops. To fix a server that redirects elsewhere, set `apiUrl` to the address that answers.
 - Counts go through `Model.count()`, which turns anything that is not a finite, non-negative number into 0.
 - Names are trimmed, stripped of control characters, and cut to 120 characters. Lists are capped: 50 banks, 400 buckets per response, 5 running operations.
 - Every `Text` element uses `Text.PlainText`, so a bank name that looks like HTML stays literal text. The tests check this with markup-shaped input.
@@ -91,7 +91,8 @@ Settings arrive as separate bindings, URL first and key second. A 150 ms settle 
 
 ## Programs it starts
 
-Only `xdg-open`, through `Quickshell.execDetached` with an argument list (never a shell string), for the dashboard URL and the release notes page. The dashboard URL goes through the same `normalizeBaseUrl()` check as the API URL.
+- `curl`, through `Quickshell.Io.Process` with an argument list (never a shell string), for HTTP GET requests. It runs without `-L` so off-origin redirects are refused before a second request goes out, and `Authorization` is passed through the process environment (`--variable` and `--expand-header`) rather than command-line arguments.
+- `xdg-open`, through `Quickshell.execDetached` with an argument list (never a shell string), for the dashboard URL and the release notes page. The dashboard URL goes through the same `normalizeBaseUrl()` check as the API URL.
 
 ## Security baseline
 

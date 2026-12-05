@@ -71,13 +71,41 @@ function expandPath(path, home) {
 }
 
 // "https://Host:443/x" -> "https://host:443": scheme, host and port, with the
-// default port filled in, for telling whether a redirect left the server.
-// Returns "" for anything that is not http(s).
+// default port filled in, for telling whether a redirect leaves the server.
+// Rejects userinfo ("user@host"), invalid ports, and anything not http(s).
 function origin(url) {
-  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:?#]+)(?::(\d+))?/i.exec(String(url || ""))
+  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:?#@]+)(?::(\d+))?(?:[/?#]|$)/i.exec(String(url || ""))
   if (!m) return ""
   var scheme = m[1].toLowerCase()
-  return scheme + "://" + m[2].toLowerCase() + ":" + (m[3] || (scheme === "https" ? "443" : "80"))
+  var port = m[3] ? Number(m[3]) : (scheme === "https" ? 443 : 80)
+  if (port < 1 || port > 65535) return ""
+  return scheme + "://" + m[2].toLowerCase() + ":" + port
+}
+
+// Parses stdout from `curl -w "\n%{http_code}\n%{redirect_url}"` without -L.
+// Returns { ok: true, body }, { ok: false, redirect }, or { ok: false, error }.
+// Off-origin redirects fail here before any follow-up request is issued.
+function parseCurlResponse(raw, exitCode, wantOrigin, maxResponseBytes) {
+  if (exitCode === 63) return { ok: false, error: "too-large" }
+  if (exitCode !== 0) return { ok: false, error: "unreachable" }
+  var text = typeof raw === "string" ? raw : ""
+  var i2 = text.lastIndexOf("\n")
+  if (i2 <= 0) return { ok: false, error: "unreachable" }
+  var i1 = text.lastIndexOf("\n", i2 - 1)
+  if (i1 < 0) return { ok: false, error: "unreachable" }
+  var status = Number(text.slice(i1 + 1, i2))
+  var redirectUrl = text.slice(i2 + 1)
+  var body = text.slice(0, i1)
+  if (!isFinite(status) || status <= 0) return { ok: false, error: "unreachable" }
+  if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+    if (redirectUrl && !/[\u0000-\u001f\u007f]/.test(redirectUrl) && wantOrigin && origin(redirectUrl) === wantOrigin) {
+      return { ok: false, redirect: redirectUrl }
+    }
+    return { ok: false, error: "redirected" }
+  }
+  if (status < 200 || status >= 300) return { ok: false, error: "http-" + status }
+  if (maxResponseBytes > 0 && body.length > maxResponseBytes) return { ok: false, error: "too-large" }
+  return { ok: true, body: body }
 }
 
 function bankPath(bankId) {

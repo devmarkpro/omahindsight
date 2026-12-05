@@ -246,10 +246,41 @@ test("status calls any server-side error unhealthy, not idle", () => {
   assert.equal(Model.status(true, healthy, Model.totals([]), ""), "idle")
 })
 
-test("origin compares scheme, host and port", () => {
+test("origin compares scheme, host and port and rejects userinfo", () => {
   assert.equal(Model.origin("http://127.0.0.1:8888/health"), "http://127.0.0.1:8888")
   assert.equal(Model.origin("HTTPS://Memory.Example.com/v1"), "https://memory.example.com:443")
   assert.equal(Model.origin("http://[::1]/x"), "http://[::1]:80")
   assert.notEqual(Model.origin("https://a.example/x"), Model.origin("http://a.example/x"))
+  assert.equal(Model.origin("http://127.0.0.1:8888@evil.example/x"), "")
+  assert.equal(Model.origin("http://127.0.0.1:99999/x"), "")
   assert.equal(Model.origin("file:///etc/passwd"), "")
+})
+
+test("parseCurlResponse enforces size cap, status codes and origin-checked redirects", () => {
+  const same = "http://127.0.0.1:8888"
+  assert.deepEqual(Model.parseCurlResponse('{"ok":true}\n200\n', 0, same, 1024), { ok: true, body: '{"ok":true}' })
+  assert.deepEqual(Model.parseCurlResponse("\n200\n", 0, same, 1024), { ok: true, body: "" })
+  assert.deepEqual(Model.parseCurlResponse("a\nb\n200\n", 0, same, 1024), { ok: true, body: "a\nb" })
+  assert.deepEqual(Model.parseCurlResponse("", 63, same, 1024), { ok: false, error: "too-large" })
+  assert.deepEqual(Model.parseCurlResponse("x".repeat(20) + "\n200\n", 0, same, 10), { ok: false, error: "too-large" })
+  assert.deepEqual(Model.parseCurlResponse("", 7, same, 1024), { ok: false, error: "unreachable" })
+  assert.deepEqual(Model.parseCurlResponse("", 0, same, 1024), { ok: false, error: "unreachable" })
+  assert.deepEqual(Model.parseCurlResponse("\n", 0, same, 1024), { ok: false, error: "unreachable" })
+  assert.deepEqual(Model.parseCurlResponse("\n401\n", 0, same, 1024), { ok: false, error: "http-401" })
+  assert.deepEqual(Model.parseCurlResponse("\n503\n", 0, same, 1024), { ok: false, error: "http-503" })
+  // Same-origin redirect returns target for Fetcher to follow within hop cap.
+  assert.deepEqual(
+    Model.parseCurlResponse("\n302\nhttp://127.0.0.1:8888/v1/health", 0, same, 1024),
+    { ok: false, redirect: "http://127.0.0.1:8888/v1/health" }
+  )
+  // Off-origin, scheme-change, userinfo, and missing-Location redirects fail immediately.
+  for (const target of [
+    "https://evil.example/steal",
+    "https://127.0.0.1:8888/health",
+    "http://127.0.0.1:9999/health",
+    "http://127.0.0.1:8888@evil.example/steal",
+    ""
+  ]) {
+    assert.deepEqual(Model.parseCurlResponse("\n302\n" + target, 0, same, 1024), { ok: false, error: "redirected" }, target)
+  }
 })
