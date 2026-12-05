@@ -1,4 +1,4 @@
-# Hindsight for the Omarchy bar
+# OmaHindsight
 
 See how your [Hindsight](https://github.com/hindsightai/hindsight) memory server is doing without leaving the desktop. A brain icon in the Omarchy bar tells you whether the server answers and how much work it has queued. Click it for a week of memory and LLM activity, what the server is working on right now, and every memory bank.
 
