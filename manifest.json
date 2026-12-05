@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.devmarkpro.hindsight",
+  "name": "Hindsight",
+  "version": "0.3.0",
+  "author": "Mark Karamyar",
+  "license": "MIT",
+  "description": "Status of a Hindsight memory server, self-hosted or hosted, in the Omarchy bar: health, queue, memory counts, 7-day memory and LLM token charts, running operations, and new-release notices.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Hindsight",
+    "description": "Hindsight server health and queue at a glance; click for 7-day charts, running operations, and every memory bank.",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "apiUrl": "http://127.0.0.1:8888",
+      "apiTokenFile": "",
+      "apiToken": "",
+      "dashboardUrl": "http://127.0.0.1:9999",
+      "refreshIntervalSec": 30,
+      "pollInBackground": true,
+      "showQueueCount": true,
+      "checkForUpdates": true
+    },
+    "schema": [
+      {
+        "key": "apiUrl",
+        "type": "string",
+        "label": "Hindsight API URL",
+        "defaultValue": "http://127.0.0.1:8888",
+        "description": "Base URL of the Hindsight HTTP API, such as http://127.0.0.1:8888 or https://api.hindsight.vectorize.io (http or https, no credentials)."
+      },
+      {
+        "key": "apiTokenFile",
+        "type": "path",
+        "label": "API key file",
+        "defaultValue": "",
+        "description": "A file holding only the API key, sent as a Bearer token. Preferred over the inline key. Keep it readable only by you (chmod 600)."
+      },
+      {
+        "key": "apiToken",
+        "type": "string",
+        "label": "API key (inline)",
+        "defaultValue": "",
+        "description": "Used when no key file is set. Stored in plain text in shell.json. Sent only over https, or over http to this machine."
+      },
+      {
+        "key": "dashboardUrl",
+        "type": "string",
+        "label": "Dashboard URL",
+        "defaultValue": "http://127.0.0.1:9999",
+        "description": "Opened by right-click or the panel's Open dashboard row. Leave blank to hide it."
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Background refresh interval (seconds)",
+        "min": 10,
+        "max": 3600,
+        "step": 5,
+        "defaultValue": 30
+      },
+      {
+        "key": "pollInBackground",
+        "type": "boolean",
+        "label": "Poll the server while the panel is closed",
+        "defaultValue": true,
+        "description": "Off: nothing is fetched until the panel opens."
+      },
+      {
+        "key": "showQueueCount",
+        "type": "boolean",
+        "label": "Show the queued operation count beside the icon",
+        "defaultValue": true
+      },
+      {
+        "key": "checkForUpdates",
+        "type": "boolean",
+        "label": "Check for new Hindsight releases",
+        "defaultValue": true,
+        "description": "Once a day, ask GitHub for the latest Hindsight release and show it in the panel when it is newer than the server. Sends no API key."
+      }
+    ]
+  }
+}
