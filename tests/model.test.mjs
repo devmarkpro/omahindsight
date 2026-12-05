@@ -1,7 +1,10 @@
 // Unit tests for Model.js. Run: node --test tests/
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const source = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(/^\.pragma library\s*/m, "")
 const names = [...source.matchAll(/^(?:function|var)\s+([A-Za-z_]\w*)/gm)].map(m => m[1])
@@ -282,5 +285,69 @@ test("parseCurlResponse enforces size cap, status codes and origin-checked redir
     ""
   ]) {
     assert.deepEqual(Model.parseCurlResponse("\n302\n" + target, 0, same, 1024), { ok: false, error: "redirected" }, target)
+  }
+})
+
+test("curlRequest puts --disable first, unsets SSLKEYLOGFILE, bypasses proxies on loopback only, and keeps tokens out of argv", () => {
+  const token = "Bearer hs_super_secret_token"
+  const req = Model.curlRequest(
+    "https://memory.example.com/health",
+    { Accept: "application/json", Authorization: token, "X-Bad": "a\r\nInjected: 1" },
+    5000,
+    1048576
+  )
+  assert.equal(req.command[0], "curl")
+  // curl requires --disable (-q) as the very first argument to skip .curlrc.
+  assert.equal(req.command[1], "--disable")
+  for (const forbidden of ["-L", "--location", "--location-trusted", "--noproxy"]) {
+    assert.equal(req.command.includes(forbidden), false, forbidden)
+  }
+  assert.equal(req.environment.SSLKEYLOGFILE, null)
+  assert.equal(req.environment.OMAHINDSIGHT_AUTH, token)
+  assert.equal(req.command.some(arg => arg.includes("hs_super_secret_token")), false)
+  assert.equal(req.command.some(arg => arg.includes("X-Bad") || arg.includes("Injected")), false)
+  assert.deepEqual(req.command.slice(-2), ["--", "https://memory.example.com/health"])
+
+  for (const local of ["http://127.0.0.1:8888/health", "http://localhost:8888/health", "http://[::1]:8888/health"]) {
+    const localReq = Model.curlRequest(local, { Authorization: token }, 5000, 1024)
+    assert.equal(localReq.command[1], "--disable")
+    const idx = localReq.command.indexOf("--noproxy")
+    assert.ok(idx > 1, local)
+    assert.equal(localReq.command[idx + 1], "*", local)
+    assert.equal(localReq.environment.SSLKEYLOGFILE, null, local)
+  }
+})
+
+test("curlRequest command ignores user .curlrc tracing and http_proxy on loopback when executed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omahindsight-curlrc-"))
+  try {
+    const traceFile = join(dir, "trace.log")
+    for (const rc of [".curlrc", "curlrc"]) {
+      writeFileSync(join(dir, rc), `location\nlocation-trusted\ntrace-ascii = "${traceFile}"\n`, "utf8")
+    }
+    const req = Model.curlRequest("http://127.0.0.1:1/health", { Authorization: "Bearer hs_secret" }, 1000, 4096)
+    const env = {
+      ...process.env,
+      HOME: dir,
+      CURL_HOME: dir,
+      XDG_CONFIG_HOME: dir,
+      http_proxy: "http://127.0.0.1:2",
+      ALL_PROXY: "http://127.0.0.1:2",
+      NO_PROXY: "",
+      no_proxy: ""
+    }
+    // Mirror Quickshell Process.environment: null unsets an inherited variable.
+    for (const [k, v] of Object.entries(req.environment)) {
+      if (v === null) delete env[k]
+      else env[k] = v
+    }
+    // Keep req.command[1] ("--disable") first; insert -v right before "--" so stderr logs connection targets.
+    const args = [...req.command.slice(1, -2), "-v", ...req.command.slice(-2)]
+    const run = spawnSync(req.command[0], args, { env, encoding: "utf8" })
+    assert.notEqual(run.error?.code, "ENOENT", "curl binary should be available")
+    assert.equal(existsSync(traceFile), false, ".curlrc trace-ascii must not run when --disable is first")
+    assert.equal(/127\.0\.0\.1:2/.test(run.stderr), false, "loopback request must not connect through http_proxy")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

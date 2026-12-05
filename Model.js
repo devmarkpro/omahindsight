@@ -50,13 +50,19 @@ function cleanToken(value) {
   return /^[\x21-\x7e]+$/.test(s) ? s : ""
 }
 
-// A key goes only over https, or over plain http to this machine.
-function tokenAllowed(url) {
-  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:]+)/.exec(String(url || ""))
+function isLoopbackUrl(url) {
+  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:?#@]+)(?::\d+)?(?:[/?#]|$)/i.exec(String(url || ""))
   if (!m) return false
-  if (m[1] === "https") return true
   var host = m[2].toLowerCase()
   return host === "localhost" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+// A key goes only over https, or over plain http to this machine.
+function tokenAllowed(url) {
+  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:?#@]+)(?::\d+)?(?:[/?#]|$)/i.exec(String(url || ""))
+  if (!m) return false
+  if (m[1].toLowerCase() === "https") return true
+  return isLoopbackUrl(url)
 }
 
 // "~/x" -> home + "/x". Returns "" for a relative or unusable path.
@@ -82,7 +88,44 @@ function origin(url) {
   return scheme + "://" + m[2].toLowerCase() + ":" + port
 }
 
-// Parses stdout from `curl -w "\n%{http_code}\n%{redirect_url}"` without -L.
+// Builds { command, environment } for one curl GET hop.
+// --disable must stay curl's first argument so user .curlrc files cannot turn
+// on automatic redirect following, credential forwarding, or request tracing.
+// Loopback requests add --noproxy * so an inherited http_proxy/ALL_PROXY cannot
+// route a plain-HTTP loopback bearer token off-machine, and SSLKEYLOGFILE is
+// unset (null in Quickshell Process.environment) so TLS keys are not logged.
+function curlRequest(url, headers, timeoutMs, maxResponseBytes) {
+  var target = String(url === undefined || url === null ? "" : url)
+  var timeoutSec = Math.max(1, Math.ceil((Number(timeoutMs) || 10000) / 1000))
+  var maxBytes = Math.max(1, Math.floor(Number(maxResponseBytes) || (2 * 1024 * 1024)))
+  var cmd = [
+    "curl", "--disable", "-sS", "--globoff",
+    "--proto", "=http,https",
+    "--max-time", String(timeoutSec),
+    "--max-filesize", String(maxBytes),
+    "-w", "\n%{http_code}\n%{redirect_url}"
+  ]
+  if (isLoopbackUrl(target)) {
+    cmd.push("--noproxy", "*")
+  }
+  var env = { "SSLKEYLOGFILE": null }
+  var hdrs = headers && typeof headers === "object" ? headers : {}
+  for (var name in hdrs) {
+    var val = String(hdrs[name] === undefined || hdrs[name] === null ? "" : hdrs[name])
+    if (!val || /[\r\n\u0000]/.test(name) || /[\r\n\u0000]/.test(val)) continue
+    if (name.toLowerCase() === "authorization") {
+      // Environment + --variable keeps the bearer token out of /proc/<pid>/cmdline.
+      env["OMAHINDSIGHT_AUTH"] = val
+      cmd.push("--variable", "%OMAHINDSIGHT_AUTH", "--expand-header", "Authorization: {{OMAHINDSIGHT_AUTH}}")
+    } else {
+      cmd.push("-H", name + ": " + val)
+    }
+  }
+  cmd.push("--", target)
+  return { command: cmd, environment: env }
+}
+
+// Parses stdout from `curl --disable -w "\n%{http_code}\n%{redirect_url}"` without -L.
 // Returns { ok: true, body }, { ok: false, redirect }, or { ok: false, error }.
 // Off-origin redirects fail here before any follow-up request is issued.
 function parseCurlResponse(raw, exitCode, wantOrigin, maxResponseBytes) {

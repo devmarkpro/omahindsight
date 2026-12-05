@@ -60,7 +60,7 @@ The two history endpoints return daily numbers, so they are fetched at most once
 Everything the server returns is treated as untrusted:
 
 - Every request has a time limit: 5 seconds for a status poll, 10 for an insights pass. A response over 2 MB is cut off by `curl --max-filesize` as it downloads, and checked again before parsing.
-- Requests run through `curl` without `-L`, so redirects are never followed automatically. A redirect to another origin (scheme, host, or port) is refused before any follow-up request is sent, so the API key never leaves the configured origin, and the widget stops talking to that server until the URL or key changes. Same-origin redirects are followed up to 3 hops. To fix a server that redirects elsewhere, set `apiUrl` to the address that answers.
+- Requests run through `curl --disable` without `-L`, so user curl configuration files are ignored and redirects are never followed automatically. A redirect to another origin (scheme, host, or port) is refused before any follow-up request is sent, so the API key never leaves the configured origin, and the widget stops talking to that server until the URL or key changes. Same-origin redirects are followed up to 3 hops. To fix a server that redirects elsewhere, set `apiUrl` to the address that answers.
 - Counts go through `Model.count()`, which turns anything that is not a finite, non-negative number into 0.
 - Names are trimmed, stripped of control characters, and cut to 120 characters. Lists are capped: 50 banks, 400 buckets per response, 5 running operations.
 - Every `Text` element uses `Text.PlainText`, so a bank name that looks like HTML stays literal text. The tests check this with markup-shaped input.
@@ -91,7 +91,7 @@ Settings arrive as separate bindings, URL first and key second. A 150 ms settle 
 
 ## Programs it starts
 
-- `curl`, through `Quickshell.Io.Process` with an argument list (never a shell string), for HTTP GET requests. It runs without `-L` so off-origin redirects are refused before a second request goes out, and `Authorization` is passed through the process environment (`--variable` and `--expand-header`) rather than command-line arguments.
+- `curl`, through `Quickshell.Io.Process` with an argument list (never a shell string), for HTTP GET requests. It passes `--disable` as the first argument so user `.curlrc` files cannot change redirect or tracing behavior, runs without `-L` so off-origin redirects are refused before a second request goes out, bypasses proxies (`--noproxy *`) on loopback addresses so an inherited `http_proxy` or `ALL_PROXY` cannot carry a local key off the machine, unsets `SSLKEYLOGFILE`, and passes `Authorization` through the process environment (`--variable` and `--expand-header`) rather than command-line arguments.
 - `xdg-open`, through `Quickshell.execDetached` with an argument list (never a shell string), for the dashboard URL and the release notes page. The dashboard URL goes through the same `normalizeBaseUrl()` check as the API URL.
 
 ## Security baseline

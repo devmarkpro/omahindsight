@@ -7,10 +7,11 @@ import "Model.js" as Model
 // redirects, and an abort that silences callbacks. Each caller owns a Fetcher,
 // so aborting one batch of requests never cancels another's.
 //
-// Runs curl without -L so an off-origin redirect is refused before any
-// follow-up request is issued and an Authorization header never leaves the
-// configured origin. Credentials go through the process environment via
-// curl's --variable/--expand-header rather than argv.
+// Runs `curl --disable` without `-L` so user .curlrc files are ignored, an
+// off-origin redirect is refused before any follow-up request is issued, and an
+// Authorization header never leaves the configured origin. Credentials go
+// through the process environment via curl's --variable/--expand-header rather
+// than argv.
 QtObject {
   id: fetcher
 
@@ -46,33 +47,15 @@ QtObject {
 
   function _startHop(entry, currentUrl) {
     if (entry.cancelled || entry.settled) return
-    const timeoutSec = Math.max(1, Math.ceil(fetcher.timeoutMs / 1000))
-    const cmd = [
-      "curl", "-sS", "--globoff",
-      "--proto", "=http,https",
-      "--max-time", String(timeoutSec),
-      "--max-filesize", String(fetcher.maxResponseBytes),
-      "-w", "\n%{http_code}\n%{redirect_url}"
-    ]
-    const env = {}
-    for (const name in entry.headers) {
-      const val = String(entry.headers[name] === undefined || entry.headers[name] === null ? "" : entry.headers[name])
-      if (!val || /[\r\n\u0000]/.test(name) || /[\r\n\u0000]/.test(val)) continue
-      if (name.toLowerCase() === "authorization") {
-        // Environment + --variable keeps the bearer token out of /proc/<pid>/cmdline.
-        env["OMAHINDSIGHT_AUTH"] = val
-        cmd.push("--variable", "%OMAHINDSIGHT_AUTH", "--expand-header", "Authorization: {{OMAHINDSIGHT_AUTH}}")
-      } else {
-        cmd.push("-H", name + ": " + val)
-      }
-    }
-    cmd.push("--", currentUrl)
+    // Model.curlRequest puts --disable first so user .curlrc files cannot
+    // enable redirect following, credential forwarding, or request tracing.
+    const req = Model.curlRequest(currentUrl, entry.headers, fetcher.timeoutMs, fetcher.maxResponseBytes)
 
     // Pass only the integer requestId into the QML object so the JS entry
     // stays in _inflight without round-tripping through QVariantMap.
     const proc = requestComponent.createObject(fetcher, {
-      command: cmd,
-      environment: env,
+      command: req.command,
+      environment: req.environment,
       requestId: entry.id
     }) as Process
     if (!proc) {
