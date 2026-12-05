@@ -125,7 +125,7 @@ The screenshots use a demo server with made-up banks.
 
 ## Privacy
 
-The widget talks to your Hindsight server and nothing else, apart from one anonymous request a day to GitHub to look up the latest Hindsight release. That request carries no API key and nothing about your server. Set `checkForUpdates` to `false` to turn it off. The widget starts no programs of its own except `xdg-open`, when you open the dashboard or the release notes.
+The widget talks to your Hindsight server and nothing else, apart from one anonymous request a day to GitHub to look up the latest Hindsight release. That request carries no API key and nothing about your server. Set `checkForUpdates` to `false` to turn it off. Outside `curl` for HTTP requests, the widget starts only `xdg-open` when you open the dashboard or the release notes.
 
 [How it works](docs/architecture.md) lists every request it makes and how it handles what comes back.
 

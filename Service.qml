@@ -66,8 +66,9 @@ Item {
   property int _insightGeneration: 0
   property bool _insightsLoading: false
   property string _historyBanks: ""
-  // Set when a response came back from another origin: nothing more goes to
-  // this server until the URL or key changes. See Fetcher.leftOrigin().
+  // Set when the server tries to redirect to another origin: Fetcher refuses
+  // the redirect before issuing any follow-up request, and nothing more goes
+  // to this server until the URL or key changes.
   property bool _redirectBlocked: false
 
   // Settings arrive as separate bindings (URL, then key). Wait for them to
@@ -335,8 +336,8 @@ Item {
     }, rawText)
   }
 
-  Fetcher { id: statusFetcher; maxResponseBytes: service.maxResponseBytes }
-  Fetcher { id: insightFetcher; maxResponseBytes: service.maxResponseBytes }
+  Fetcher { id: statusFetcher; maxResponseBytes: service.maxResponseBytes; timeoutMs: service.timeoutMs }
+  Fetcher { id: insightFetcher; maxResponseBytes: service.maxResponseBytes; timeoutMs: 10000 }
 
   Timer {
     id: settleTimer
