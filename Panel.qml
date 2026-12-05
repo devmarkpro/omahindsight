@@ -163,11 +163,23 @@ Ui.Panel {
       if (usesTokenFile && !hs.hasToken) return strings.t("meta.keyFileUnreadable")
       return hs.hasToken ? strings.t("meta.keyRejected") : strings.t("meta.keyMissing")
     }
+    if (hs.error === "redirected") return strings.t("meta.redirected")
+    if (hs.error === "banks-unavailable") return strings.t("meta.banksUnavailable")
     if (status === "degraded") return strings.t("meta.degraded")
-    if (status === "failed") return strings.tn("meta.failed", hs.totals.failed).arg(num(hs.totals.failed))
+    if (status === "failed") return failedText()
     if (status === "busy") return strings.tn("meta.queue", queued).arg(num(queued))
     if (status === "idle") return strings.t("meta.idle")
     return ""
+  }
+
+  // Failed operations and failed consolidations are counted in different
+  // units (operations, memories), so each gets its own words.
+  function failedText() {
+    var parts = []
+    if (hs.totals.failed > 0) parts.push(strings.tn("meta.failed", hs.totals.failed).arg(num(hs.totals.failed)))
+    if (hs.totals.failedConsolidation > 0)
+      parts.push(strings.tn("meta.failedConsolidation", hs.totals.failedConsolidation).arg(num(hs.totals.failedConsolidation)))
+    return parts.join(" · ")
   }
 
   function tooltip() {
@@ -233,6 +245,9 @@ Ui.Panel {
     id: hs
     baseUrl: root.apiUrl
     apiToken: root.apiToken
+    // With pollInBackground off, startup and settings changes fetch nothing
+    // until the panel opens. A click still refreshes.
+    autoRefresh: root.pollInBackground || root.opened
     // Each status poll while the panel is open also tops up the charts and
     // the running operations.
     onUpdatedAtChanged: if (root.opened) hs.refreshInsights()
@@ -368,7 +383,14 @@ Ui.Panel {
 
             StatTile { label: strings.t("stat.queue"); value: root.compactNum(hs.totals.pending); highlight: hs.totals.pending > 0 }
             StatTile { label: strings.t("stat.failed"); value: root.compactNum(hs.totals.failed); warn: hs.totals.failed > 0 }
-            StatTile { label: strings.t("stat.consolidation"); value: root.compactNum(hs.totals.pendingConsolidation) }
+            StatTile {
+              label: strings.t("stat.consolidation")
+              value: root.compactNum(hs.totals.pendingConsolidation)
+              // Memories whose consolidation failed: a count of their own,
+              // apart from failed operations in the Failed tile.
+              note: hs.totals.failedConsolidation > 0
+                ? strings.t("stat.consolidationFailed").arg(root.compactNum(hs.totals.failedConsolidation)) : ""
+            }
             StatTile { label: strings.t("stat.memories"); value: root.compactNum(hs.totals.memories) }
             StatTile { label: strings.t("stat.observations"); value: root.compactNum(hs.totals.observations) }
             StatTile { label: strings.t("stat.documents"); value: root.compactNum(hs.totals.documents) }
@@ -579,6 +601,7 @@ Ui.Panel {
     property string value: ""
     property bool highlight: false
     property bool warn: false
+    property string note: ""
     Layout.fillWidth: true
     Layout.preferredWidth: 1
     spacing: Commons.Style.space(2)
@@ -599,6 +622,16 @@ Ui.Panel {
       text: parent.label
       elide: Text.ElideRight
       color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: root.font.caption
+    }
+    Text {
+      width: parent.width
+      visible: text !== ""
+      textFormat: Text.PlainText
+      text: parent.note
+      elide: Text.ElideRight
+      color: root.urgent
       font.family: root.fontFamily
       font.pixelSize: root.font.caption
     }
@@ -639,7 +672,7 @@ Ui.Panel {
     id: bankRow
     property var bank: ({})
     readonly property bool busy: bank.pending > 0
-    readonly property bool hasFailures: bank.failed > 0
+    readonly property bool hasFailures: bank.failed > 0 || bank.failedConsolidation > 0
     spacing: Commons.Style.space(1)
 
     Item {
@@ -680,7 +713,9 @@ Ui.Panel {
         if (!bankRow.bank.statsOk) return strings.t("bank.statsUnavailable")
         var parts = []
         if (bankRow.busy) parts.push(strings.t("bank.pending").arg(root.num(bankRow.bank.pending)))
-        if (bankRow.hasFailures) parts.push(strings.t("bank.failed").arg(root.num(bankRow.bank.failed)))
+        if (bankRow.bank.failed > 0) parts.push(strings.t("bank.failed").arg(root.num(bankRow.bank.failed)))
+        if (bankRow.bank.failedConsolidation > 0)
+          parts.push(strings.t("bank.failedConsolidation").arg(root.num(bankRow.bank.failedConsolidation)))
         parts.push(bankRow.bank.lastWriteAt > 0
           ? strings.t("bank.lastWrite").arg(root.agoText(bankRow.bank.lastWriteAt))
           : strings.t("bank.noWrites"))

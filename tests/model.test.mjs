@@ -229,3 +229,27 @@ test("parseMetrics reads the process start time", () => {
   const m = Model.parseMetrics("process_start_time_seconds 1764944000.5\n")
   assert.equal(m.startedAt, 1764944000500)
 })
+
+test("bankFromStats keeps the full bank id for requests and cleans only the name", () => {
+  const id = "  team::" + "x".repeat(150) + "\tend"
+  const b = Model.bankFromStats({ bank_id: id }, { operations_by_status: { processing: 2, completed: 9 } })
+  assert.equal(b.id, id)
+  assert.ok(b.name.length <= 120 && !/[\t]/.test(b.name))
+  assert.equal(b.processing, 2)
+  assert.equal(Model.bankFromStats({ bank_id: "y" }, { operations_by_status: "bad" }).processing, 0)
+})
+
+test("status calls any server-side error unhealthy, not idle", () => {
+  const healthy = Model.health({ status: "healthy", database: "connected" })
+  for (const error of ["unhealthy", "banks-unavailable", "redirected"])
+    assert.equal(Model.status(true, healthy, Model.totals([]), error), "degraded", error)
+  assert.equal(Model.status(true, healthy, Model.totals([]), ""), "idle")
+})
+
+test("origin compares scheme, host and port", () => {
+  assert.equal(Model.origin("http://127.0.0.1:8888/health"), "http://127.0.0.1:8888")
+  assert.equal(Model.origin("HTTPS://Memory.Example.com/v1"), "https://memory.example.com:443")
+  assert.equal(Model.origin("http://[::1]/x"), "http://[::1]:80")
+  assert.notEqual(Model.origin("https://a.example/x"), Model.origin("http://a.example/x"))
+  assert.equal(Model.origin("file:///etc/passwd"), "")
+})

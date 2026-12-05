@@ -24,6 +24,9 @@ Item {
   property int maxResponseBytes: 2 * 1024 * 1024
   // History changes slowly (daily buckets); refetch it at most this often.
   property int historyMaxAgeMs: 60000
+  // Whether startup and settings changes may fetch on their own. Off, only
+  // an explicit refresh() (the open panel, a click) talks to the server.
+  property bool autoRefresh: true
 
   readonly property string url: Model.normalizeBaseUrl(baseUrl)
   readonly property bool urlValid: url !== ""
@@ -44,7 +47,8 @@ Item {
   property var totals: Model.totals([])
   property var metrics: Model.parseMetrics("")
   property double updatedAt: 0
-  // "", "invalid-url", "insecure-url", "unauthorized", "unreachable",
+  // "", "invalid-url", "insecure-url", "unauthorized", "unhealthy" (a 503
+  // from /health), "banks-unavailable", "redirected", "unreachable",
   // "too-large", "bad-json" or "http-<code>". Diagnostic, never shown raw.
   property string error: ""
   readonly property string status: loaded ? Model.status(reachable, health, totals, error) : "loading"
@@ -62,12 +66,30 @@ Item {
   property int _insightGeneration: 0
   property bool _insightsLoading: false
   property string _historyBanks: ""
+  // Set when a response came back from another origin: nothing more goes to
+  // this server until the URL or key changes. See Fetcher.leftOrigin().
+  property bool _redirectBlocked: false
 
   // Settings arrive as separate bindings (URL, then key). Wait for them to
   // settle, so a key never trails behind its first, keyless request.
-  onUrlChanged: { _resetInsights(); scheduleRefresh(_wantMetrics) }
-  onTokenChanged: { _resetInsights(); scheduleRefresh(_wantMetrics) }
+  onUrlChanged: _settingsChanged()
+  onTokenChanged: _settingsChanged()
   onUsableChanged: if (!usable) _resetInsights()
+
+  // A batch under way belongs to the old URL and key: drop it, so none of
+  // its later requests (bank stats, say) go to the new server, and forget
+  // what the old one said.
+  function _settingsChanged() {
+    _generation++
+    watchdog.stop()
+    statusFetcher.abortAll()
+    loading = false
+    loaded = false
+    _queued = false
+    _redirectBlocked = false
+    _resetInsights()
+    scheduleRefresh(_wantMetrics)
+  }
 
   function scheduleRefresh(includeMetrics) {
     _queuedMetrics = _queuedMetrics || !!includeMetrics
@@ -91,17 +113,30 @@ Item {
       return
     }
 
+    if (_redirectBlocked) {
+      _finish(_answered("redirected"))
+      return
+    }
+
     const gen = ++_generation
     loading = true
     watchdog.restart()
     _get(statusFetcher, "/health", gen, function(ok, data) {
       if (!ok) {
-        if (_isAuthError(data)) _finish({ reachable: true, error: "unauthorized", health: Model.health(null), apiVersion: "", features: {}, banks: [], metrics: null })
+        if (_isAuthError(data)) _finish(_answered("unauthorized"))
+        // Hindsight answers /health with 503 when it is up but unhealthy.
+        else if (data === "http-503") _finish(_answered("unhealthy"))
+        else if (data === "redirected") _finish(_answered("redirected"))
         else _finish({ reachable: false, error: data })
         return
       }
       _collect(gen, Model.health(data))
     })
+  }
+
+  // The server answered, but with nothing more to show than this error.
+  function _answered(error) {
+    return { reachable: true, error: error, health: Model.health(null), apiVersion: "", features: {}, banks: [], metrics: null }
   }
 
   function _collect(gen, healthState) {
@@ -127,7 +162,8 @@ Item {
     _get(statusFetcher, "/v1/default/banks?limit=" + Model.MAX_BANKS, gen, function(ok, data) {
       if (!ok) {
         // Some servers leave /health open and guard the API behind the key.
-        if (_isAuthError(data)) result.error = "unauthorized"
+        // Any other failure means the bank list is missing, not empty.
+        result.error = _isAuthError(data) ? "unauthorized" : "banks-unavailable"
         settle()
         return
       }
@@ -166,7 +202,7 @@ Item {
     watchdog.stop()
     statusFetcher.abortAll()
     reachable = !!result.reachable
-    error = result.error || ""
+    error = result.reachable && _redirectBlocked ? "redirected" : (result.error || "")
     if (result.reachable) {
       health = result.health
       apiVersion = result.apiVersion
@@ -197,13 +233,14 @@ Item {
 
   // ---- Insights -------------------------------------------------------------
 
-  // Running operations every call, for banks with queued work only; history
-  // when it is older than historyMaxAgeMs or the set of banks changed.
+  // Running operations every call, for banks with queued or running work
+  // only; history when it is older than historyMaxAgeMs or the set of banks
+  // changed.
   function refreshInsights() {
     if (!usable || _insightsLoading) return
     const bankKey = banks.map(function(b) { return b.id }).join("\n")
     const wantHistory = bankKey !== _historyBanks || Date.now() - historyAt >= historyMaxAgeMs
-    const busy = banks.filter(function(b) { return b.pending > 0 }).slice(0, Model.MAX_RUNNING)
+    const busy = banks.filter(function(b) { return b.pending > 0 || b.processing > 0 }).slice(0, Model.MAX_RUNNING)
     if (!wantHistory && busy.length === 0) {
       running = []
       return
@@ -287,7 +324,12 @@ Item {
   // GET url + path through one of the fetchers. done(ok, dataOrErrorCode)
   // runs unless a newer generation has started since.
   function _get(fetcher, path, gen, done, rawText, insight) {
+    if (_redirectBlocked) {
+      done(false, "redirected")
+      return
+    }
     fetcher.get(url + path, _headers(rawText), function(ok, data) {
+      if (!ok && data === "redirected") service._redirectBlocked = true
       if (gen !== (insight ? service._insightGeneration : service._generation)) return
       done(ok, data)
     }, rawText)
@@ -302,7 +344,7 @@ Item {
     onTriggered: {
       const withMetrics = service._queuedMetrics
       service._queuedMetrics = false
-      service.refresh(withMetrics)
+      if (service.autoRefresh) service.refresh(withMetrics)
     }
   }
 

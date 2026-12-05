@@ -70,6 +70,16 @@ function expandPath(path, home) {
   return s.charAt(0) === "/" ? s : ""
 }
 
+// "https://Host:443/x" -> "https://host:443": scheme, host and port, with the
+// default port filled in, for telling whether a redirect left the server.
+// Returns "" for anything that is not http(s).
+function origin(url) {
+  var m = /^(https?):\/\/(\[[^\]]+\]|[^/:?#]+)(?::(\d+))?/i.exec(String(url || ""))
+  if (!m) return ""
+  var scheme = m[1].toLowerCase()
+  return scheme + "://" + m[2].toLowerCase() + ":" + (m[3] || (scheme === "https" ? "443" : "80"))
+}
+
 function bankPath(bankId) {
   return "/v1/default/banks/" + encodeURIComponent(String(bankId)) + "/stats"
 }
@@ -223,15 +233,20 @@ function release(response) {
 
 function bankFromStats(bank, stats) {
   var s = stats && typeof stats === "object" ? stats : {}
-  var id = cleanText(bank && bank.bank_id, MAX_TEXT)
+  var byStatus = s.operations_by_status && typeof s.operations_by_status === "object" ? s.operations_by_status : {}
+  // The id goes back into request paths, so it stays exactly as the server
+  // sent it (bankList has checked it). Only the name is cleaned for display.
+  var id = bank && typeof bank.bank_id === "string" ? bank.bank_id : ""
   var name = cleanText(bank && (bank.name || bank.bank_id), MAX_TEXT)
   return {
     id: id,
-    name: name !== "" ? name : id,
+    name: name !== "" ? name : cleanText(id, MAX_TEXT),
     memories: count(s.total_nodes),
     observations: count(s.total_observations),
     documents: count(s.total_documents),
     pending: count(s.pending_operations),
+    // Running now. pending_operations counts only queued work.
+    processing: count(byStatus.processing),
     failed: count(s.failed_operations),
     pendingConsolidation: count(s.pending_consolidation),
     failedConsolidation: count(s.failed_consolidation),
@@ -335,13 +350,15 @@ function parseMetrics(text) {
 
 // offline       - the server did not answer /health
 // unauthorized  - it answered 401 or 403: no API key, or a rejected one
-// degraded      - it answered, but is not healthy or has no database
+// degraded      - it answered, but is not healthy, has no database, answered
+//                 /health with 503, could not list its banks, or redirected
 // failed        - healthy, with failed operations on record
 // busy          - healthy, with operations queued
 // idle          - healthy and caught up
 function status(reachable, h, t, error) {
   if (!reachable) return "offline"
   if (error === "unauthorized") return "unauthorized"
+  if (error) return "degraded"
   if (!h || !h.healthy || !h.databaseOk) return "degraded"
   if (t && (t.failed > 0 || t.failedConsolidation > 0)) return "failed"
   if (t && t.pending > 0) return "busy"
